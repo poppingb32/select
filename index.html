@@ -33,6 +33,15 @@
   <!-- Left: form -->
   <section class="lg:col-span-2 space-y-6">
 
+    <!-- Viewing / editing banner -->
+    <div id="editBanner" class="hidden rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center gap-3">
+      <div class="min-w-0 flex-1">
+        <p class="text-sm text-amber-700">正在檢視已儲存的評估（可直接修改後按「更新此筆評估」）</p>
+        <p id="editName" class="font-semibold text-amber-900 truncate"></p>
+      </div>
+      <button type="button" data-action="reset" class="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-100">結束檢視，開始新評估</button>
+    </div>
+
     <!-- Basic info -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
       <h2 class="font-semibold text-lg mb-4 flex items-center gap-2"><span class="w-1.5 h-5 bg-indigo-500 rounded"></span>商品基本資訊</h2>
@@ -97,7 +106,7 @@
       <div id="dDims" class="mt-5 space-y-2 text-sm"></div>
       <div class="mt-6 grid grid-cols-2 gap-2">
         <button type="button" data-action="reset" class="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-medium hover:bg-slate-50">重新評估</button>
-        <button type="button" data-action="save" class="rounded-lg bg-indigo-600 text-white px-3 py-2.5 text-sm font-semibold hover:bg-indigo-700">儲存此評估結果</button>
+        <button type="button" data-action="save" data-label-new="儲存此評估結果" data-label-edit="更新此筆評估" class="rounded-lg bg-indigo-600 text-white px-3 py-2.5 text-sm font-semibold hover:bg-indigo-700">儲存此評估結果</button>
       </div>
     </div>
   </aside>
@@ -118,11 +127,13 @@
       </div>
     </div>
     <div class="overflow-x-auto -mx-5 px-5">
-      <table class="w-full text-sm min-w-[760px]">
+      <p class="text-xs text-slate-400 mb-2">點選任一列，上方計分表會帶出該商品當初勾選的加分項目。</p>
+      <table class="w-full text-sm min-w-[860px]">
         <thead>
           <tr class="text-left text-slate-500 border-b border-slate-200">
+            <th class="py-2 pr-2 font-medium w-10 text-center">檢視</th>
             <th class="py-2 pr-3 font-medium">日期</th>
-            <th class="py-2 pr-3 font-medium">商品名稱</th>
+            <th class="py-2 pr-3 font-medium">商品名稱／加分原因</th>
             <th class="py-2 pr-3 font-medium">來源平台</th>
             <th class="py-2 pr-3 font-medium text-center">總分</th>
             <th class="py-2 pr-3 font-medium">等級</th>
@@ -146,7 +157,7 @@
       <span id="mScore" class="text-3xl font-extrabold tabular">0</span><span class="text-slate-400 font-semibold"> / 10 分</span>
     </div>
     <span id="mGrade" class="text-xs font-semibold px-2 py-1 rounded-md truncate"></span>
-    <button type="button" data-action="save" class="ml-auto shrink-0 rounded-lg bg-indigo-600 text-white px-3 py-2 text-sm font-semibold">儲存</button>
+    <button type="button" data-action="save" data-label-new="儲存" data-label-edit="更新" class="ml-auto shrink-0 rounded-lg bg-indigo-600 text-white px-3 py-2 text-sm font-semibold">儲存</button>
   </div>
 </div>
 
@@ -259,14 +270,40 @@
     catch { toast('無法寫入瀏覽器儲存空間（可能為無痕模式）'); return false; }
   }
   let history = load();
+  let editingId = null;
+
+  function setEditing(id) {
+    editingId = id;
+    const rec = id && history.find(r => r.id === id);
+    $('editBanner').classList.toggle('hidden', !rec);
+    if (rec) $('editName').textContent = `${rec.name}（${fmtDate(rec.date)} 評估）`;
+    document.querySelectorAll('[data-action=save]').forEach(b => {
+      b.textContent = rec ? b.dataset.labelEdit : b.dataset.labelNew;
+    });
+  }
+
+  function loadRecord(id) {
+    const rec = history.find(r => r.id === id);
+    if (!rec) return;
+    $('fName').value = rec.name;
+    $('fPlatform').value = rec.platform;
+    $('fUrl').value = rec.url || '';
+    $('fNote').value = rec.note || '';
+    $('fKill').checked = !!rec.killed;
+    itemBoxes().forEach(b => b.checked = rec.checked.includes(b.dataset.item));
+    setEditing(id);
+    update();
+    renderHistory();
+  }
 
   function save() {
     const name = $('fName').value.trim();
     if (!name) { toast('請先輸入商品名稱'); $('fName').focus(); return; }
     const r = compute();
+    const existing = editingId && history.find(x => x.id === editingId);
     const rec = {
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      date: new Date().toISOString(),
+      id: existing ? existing.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      date: existing ? existing.date : new Date().toISOString(),
       name,
       platform: $('fPlatform').value,
       url: $('fUrl').value.trim(),
@@ -278,15 +315,17 @@
       gradeCode: r.grade.code,
       gradeName: r.grade.name,
     };
-    history.push(rec);
+    if (existing) history = history.map(x => x.id === rec.id ? rec : x);
+    else history.push(rec);
     if (persist(history)) {
-      renderHistory();
-      toast(`已儲存「${name}」：${r.total} 分（${r.grade.name}）`);
+      toast(`${existing ? '已更新' : '已儲存'}「${name}」：${r.total} 分（${r.grade.name}）`);
       resetForm();
     }
   }
 
   function resetForm() {
+    setEditing(null);
+    renderHistory();
     ['fName', 'fUrl', 'fNote'].forEach(id => $(id).value = '');
     $('fPlatform').selectedIndex = 0;
     $('fKill').checked = false;
@@ -320,10 +359,17 @@
         : `<span class="font-medium">${esc(r.name)}</span>`;
       const dimCell = r.killed ? '<span class="text-red-500">—</span>'
         : DIMENSIONS.map(d => r.dims[d.key]).join(' · ');
+      const reasons = r.killed
+        ? '<span class="inline-block text-xs rounded px-1.5 py-0.5 bg-red-100 text-red-700">大賣家／旗艦店自帶流量款，強制淘汰</span>'
+        : ALL_ITEMS.filter(it => r.checked.includes(it.id))
+            .map(it => `<span class="inline-block text-xs rounded px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-100">✓ ${it.label} +${it.pts}</span>`).join(' ')
+          || '<span class="text-xs text-slate-400">無加分項目</span>';
+      const sel = r.id === editingId;
       return `
-        <tr class="border-b border-slate-100 hover:bg-slate-50 align-top">
+        <tr data-row="${esc(r.id)}" class="border-b border-slate-100 align-top cursor-pointer ${sel ? 'bg-amber-50' : 'hover:bg-slate-50'}">
+          <td class="py-3 pr-2 text-center"><input type="radio" name="hPick" class="h-4 w-4 accent-amber-500 pointer-events-none" ${sel ? 'checked' : ''} aria-label="檢視 ${esc(r.name)}"></td>
           <td class="py-3 pr-3 text-slate-500 whitespace-nowrap tabular">${fmtDate(r.date)}</td>
-          <td class="py-3 pr-3 max-w-[220px] break-words">${nameCell}</td>
+          <td class="py-3 pr-3 max-w-[320px] break-words">${nameCell}<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div></td>
           <td class="py-3 pr-3 whitespace-nowrap text-slate-600">${esc(r.platform)}</td>
           <td class="py-3 pr-3 text-center"><span class="text-lg font-bold tabular">${r.total}</span></td>
           <td class="py-3 pr-3 whitespace-nowrap"><span class="text-xs font-semibold px-2 py-1 rounded-md ${g.pill}">${g.name}</span></td>
@@ -414,9 +460,14 @@
       const rec = history.find(r => r.id === del.dataset.del);
       if (rec && confirm(`確定刪除「${rec.name}」這筆評估？`)) {
         history = history.filter(r => r.id !== rec.id);
-        persist(history); renderHistory(); toast('已刪除');
+        persist(history);
+        if (editingId === rec.id) resetForm(); else renderHistory();
+        toast('已刪除');
       }
+      return;
     }
+    const row = e.target.closest('[data-row]');
+    if (row && !e.target.closest('a')) loadRecord(row.dataset.row);
   });
   $('btnClearChecks').addEventListener('click', () => { itemBoxes().forEach(b => b.checked = false); update(); });
   $('hSort').addEventListener('change', renderHistory);
